@@ -42,19 +42,24 @@ export function setHingeDirect(h, p) {
 }
 
 export class GreatPlateauBookEngine {
-  constructor(container, { audio, whitebox = false, onStateChange, onInteract, onManualControl } = {}) {
+  constructor(container, { audio, whitebox = false, onStateChange, onInteract, onManualControl, onCloseStateChange } = {}) {
     this.container = container;
     this.audio = audio;
     this.whitebox = whitebox;
     this.onStateChange = onStateChange || (() => {});
     this.onInteract = onInteract || (() => {});
     this.onManualControl = onManualControl || (() => {});
+    this.onCloseStateChange = onCloseStateChange || null;
     this.inputLocked = false;
 
     this.spreads = [];
     this.bookPos = 0.0; // Continuous [0, 4]
     this.autoAnim = null; // { target, speed } or null
-    this.lastActivePage = 0;
+    this.lastActivePage = -1;
+
+    // Book closing state (0 = fully open, 1 = fully closed showing front cover!)
+    this.closeProgress = 0.0;
+    this.closeAnim = null; // { target, speed, onDone } or null
 
     this.clock = new THREE.Clock();
     this.elapsed = 0;
@@ -120,7 +125,7 @@ export class GreatPlateauBookEngine {
 
   _initSceneAndLights() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#050810');
+    this.scene.background = new THREE.Color('#101a2e');
 
     // Single upper-left-front directional key throughout the entire book (consistent shadows)
     this.lights = paperLights(this.scene, {
@@ -128,11 +133,11 @@ export class GreatPlateauBookEngine {
       keyIntensity: 2.85,
       keyDir: [-0.74, 0.94, 0.56],
       fill: '#f5e4ca',
-      fillIntensity: 0.85,
+      fillIntensity: 0.92,
       fillDir: [0.46, 0.54, 1.0],
       sky: '#f8efdf',
       ground: '#8b775b',
-      skyIntensity: 0.46,
+      skyIntensity: 0.52,
       target: new THREE.Vector3(0, 1.4, 0),
       shadowExtent: 25,
       mapSize: 2048,
@@ -148,9 +153,9 @@ export class GreatPlateauBookEngine {
       filterSamples: 20,
     });
 
-    // Subtle cool starlight rim from behind so paper silhouettes read cleanly against black sky
-    this.rimLight = new THREE.DirectionalLight('#a7c4e4', 0.42);
-    this.rimLight.position.set(2, 14, -26);
+    // Subtle cool starlight rim from behind so hardcover & paper silhouettes read crisply against midnight sky
+    this.rimLight = new THREE.DirectionalLight('#bfd6f2', 0.68);
+    this.rimLight.position.set(2, 16, -24);
     this.scene.add(this.rimLight);
 
     // Local warm campfire practical light (short distance decay: only lights nearby figure & stone)
@@ -232,37 +237,26 @@ export class GreatPlateauBookEngine {
     this.bookGroup = new THREE.Group();
     this.scene.add(this.bookGroup);
 
-    const coverW = BOOK_W + 1.65;
+    const halfCoverW = BOOK_HALF_W + 0.825;
     const coverD = BOOK_D + 1.45;
 
-    // Deep forest-slate hardcover board with gold brass corner caps
+    // Rich Hyrule emerald-slate hardcover board + warm brass trim & corners (reads crisply against midnight sky!)
     const coverMat = paperMaterial({
-      color: this.whitebox ? '#dcd8ce' : '#1d312c',
+      color: this.whitebox ? '#dcd8ce' : '#2d524a',
       map: this.whitebox ? null : this.paper.map,
       normalMap: this.paper.normalMap,
       normalScale: 0.4,
     });
-    const cover = new THREE.Mesh(new THREE.BoxGeometry(coverW, 0.36, coverD), coverMat);
-    cover.position.y = 0.08;
-    cover.receiveShadow = cover.castShadow = true;
-    cover.name = 'bookCover';
-    this.bookGroup.add(cover);
-
     const goldMat = paperMaterial({
-      color: this.whitebox ? '#ebe7de' : '#caa35a',
+      color: this.whitebox ? '#ebe7de' : '#dfb868',
       normalMap: this.paper.normalMap,
       normalScale: 0.25,
     });
-    for (const [cx, cz] of [
-      [-coverW / 2 + 0.58, -coverD / 2 + 0.58],
-      [coverW / 2 - 0.58, -coverD / 2 + 0.58],
-      [-coverW / 2 + 0.58, coverD / 2 - 0.58],
-      [coverW / 2 - 0.58, coverD / 2 - 0.58],
-    ]) {
-      const corner = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.4, 1.18), goldMat);
-      corner.position.set(cx, 0.08, cz);
-      this.bookGroup.add(corner);
-    }
+    const trimMat = paperMaterial({
+      color: this.whitebox ? '#e4dfd4' : '#c8a156',
+      normalMap: this.paper.normalMap,
+      normalScale: 0.2,
+    });
 
     // Stacked page edge blocks: top sits strictly at 0.26 + 0.58 = 0.84 (< PAGE_Y 0.96 -> ZERO z-fighting!)
     const edgeC = document.createElement('canvas');
@@ -281,40 +275,34 @@ export class GreatPlateauBookEngine {
       normalMap: this.paper.normalMap,
       normalScale: 0.25,
     });
-
     const stackH = 0.58;
-    const leftBlock = new THREE.Mesh(new THREE.BoxGeometry(BOOK_HALF_W - 0.06, stackH, BOOK_D), stackMat);
-    leftBlock.position.set(-BOOK_HALF_W / 2 - 0.03, 0.26 + stackH / 2, 0);
-    leftBlock.receiveShadow = leftBlock.castShadow = true;
-    this.bookGroup.add(leftBlock);
+
+    // ---- RIGHT HALF (fixed base on the table) ----
+    const rightCover = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.36, coverD), coverMat);
+    rightCover.position.set(halfCoverW / 2, 0.08, 0);
+    rightCover.receiveShadow = rightCover.castShadow = true;
+    rightCover.name = 'bookCoverRight';
+    this.bookGroup.add(rightCover);
+
+    // Subtle warm gold outer edge trim strips so the hardcover silhouette pops cleanly from every angle
+    const rTrimOut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.40, coverD + 0.06), trimMat);
+    rTrimOut.position.set(halfCoverW - 0.03, 0.08, 0);
+    const rTrimFront = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.40, 0.14), trimMat);
+    rTrimFront.position.set(halfCoverW / 2, 0.08, coverD / 2 - 0.03);
+    const rTrimBack = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.40, 0.14), trimMat);
+    rTrimBack.position.set(halfCoverW / 2, 0.08, -coverD / 2 + 0.03);
+    this.bookGroup.add(rTrimOut, rTrimFront, rTrimBack);
+
+    for (const cz of [-coverD / 2 + 0.58, coverD / 2 - 0.58]) {
+      const corner = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.4, 1.18), goldMat);
+      corner.position.set(halfCoverW - 0.58, 0.08, cz);
+      this.bookGroup.add(corner);
+    }
 
     const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(BOOK_HALF_W - 0.06, stackH, BOOK_D), stackMat);
     rightBlock.position.set(BOOK_HALF_W / 2 + 0.03, 0.26 + stackH / 2, 0);
     rightBlock.receiveShadow = rightBlock.castShadow = true;
     this.bookGroup.add(rightBlock);
-
-    // Recessed bound spine bar
-    const spine = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.32, BOOK_D + 0.35, 16),
-      paperMaterial({ color: this.whitebox ? '#d2cec4' : '#3a2d21' })
-    );
-    spine.rotation.x = Math.PI / 2;
-    spine.position.set(0, 0.44, 0);
-    this.bookGroup.add(spine);
-
-    // Static open left & right base pages at PAGE_Y = 0.96
-    const leftGeo = new THREE.PlaneGeometry(BOOK_HALF_W, BOOK_D);
-    leftGeo.rotateX(-Math.PI / 2);
-    this.leftPageMat = paperMaterial({
-      color: '#ffffff',
-      normalMap: this.paper.normalMap,
-      normalScale: 0.36,
-      side: THREE.FrontSide,
-    });
-    this.leftPageMesh = new THREE.Mesh(leftGeo, this.leftPageMat);
-    this.leftPageMesh.position.set(-BOOK_HALF_W / 2, PAGE_Y, 0);
-    this.leftPageMesh.receiveShadow = true;
-    this.bookGroup.add(this.leftPageMesh);
 
     const rightGeo = new THREE.PlaneGeometry(BOOK_HALF_W, BOOK_D);
     rightGeo.rotateX(-Math.PI / 2);
@@ -329,6 +317,65 @@ export class GreatPlateauBookEngine {
     this.rightPageMesh.receiveShadow = true;
     this.bookGroup.add(this.rightPageMesh);
 
+    // ---- LEFT HALF (hinged at spine x = 0, y = PAGE_Y so the hardcover can swing shut to reveal the Front Cover!) ----
+    this.leftHalfPivot = new THREE.Group();
+    this.leftHalfPivot.position.set(0, PAGE_Y, 0);
+    this.bookGroup.add(this.leftHalfPivot);
+
+    const leftCover = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.36, coverD), coverMat);
+    leftCover.position.set(-halfCoverW / 2, 0.08 - PAGE_Y, 0);
+    leftCover.receiveShadow = leftCover.castShadow = true;
+    leftCover.name = 'bookCoverLeft';
+    this.leftHalfPivot.add(leftCover);
+
+    const lTrimOut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.40, coverD + 0.06), trimMat);
+    lTrimOut.position.set(-halfCoverW + 0.03, 0.08 - PAGE_Y, 0);
+    const lTrimFront = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.40, 0.14), trimMat);
+    lTrimFront.position.set(-halfCoverW / 2, 0.08 - PAGE_Y, coverD / 2 - 0.03);
+    const lTrimBack = new THREE.Mesh(new THREE.BoxGeometry(halfCoverW, 0.40, 0.14), trimMat);
+    lTrimBack.position.set(-halfCoverW / 2, 0.08 - PAGE_Y, -coverD / 2 + 0.03);
+    this.leftHalfPivot.add(lTrimOut, lTrimFront, lTrimBack);
+
+    for (const cz of [-coverD / 2 + 0.58, coverD / 2 - 0.58]) {
+      const corner = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.4, 1.18), goldMat);
+      corner.position.set(-halfCoverW + 0.58, 0.08 - PAGE_Y, cz);
+      this.leftHalfPivot.add(corner);
+    }
+
+    const leftBlock = new THREE.Mesh(new THREE.BoxGeometry(BOOK_HALF_W - 0.06, stackH, BOOK_D), stackMat);
+    leftBlock.position.set(-BOOK_HALF_W / 2 - 0.03, (0.26 + stackH / 2) - PAGE_Y, 0);
+    leftBlock.receiveShadow = leftBlock.castShadow = true;
+    this.leftHalfPivot.add(leftBlock);
+
+    const leftGeo = new THREE.PlaneGeometry(BOOK_HALF_W, BOOK_D);
+    leftGeo.rotateX(-Math.PI / 2);
+    this.leftPageMat = paperMaterial({
+      color: '#ffffff',
+      normalMap: this.paper.normalMap,
+      normalScale: 0.36,
+      side: THREE.FrontSide,
+    });
+    this.leftPageMesh = new THREE.Mesh(leftGeo, this.leftPageMat);
+    this.leftPageMesh.position.set(-BOOK_HALF_W / 2, 0, 0);
+    this.leftPageMesh.receiveShadow = true;
+    this.leftHalfPivot.add(this.leftPageMesh);
+
+    // Embossed Collector's Papercraft Front Cover mounted on outer underside of leftCover
+    // (faces -Y when open, rotates smoothly to face +Y upright when leftHalfPivot closes by -PI!)
+    this.frontCoverGroup = this._buildFrontCover(halfCoverW, coverD);
+    this.frontCoverGroup.position.set(-halfCoverW / 2, 0.08 - PAGE_Y - 0.186, 0);
+    this.frontCoverGroup.rotation.z = Math.PI;
+    this.leftHalfPivot.add(this.frontCoverGroup);
+
+    // Recessed bound spine bar (warm leather tone that reads clearly against midnight sky)
+    this.spineMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, coverD - 0.05, 18),
+      paperMaterial({ color: this.whitebox ? '#d2cec4' : '#574230', normalMap: this.paper.normalMap, normalScale: 0.3 })
+    );
+    this.spineMesh.rotation.x = Math.PI / 2;
+    this.spineMesh.position.set(0, 0.44, 0);
+    this.bookGroup.add(this.spineMesh);
+
     // Book hit plane for distinguishing book-drag vs starry-space orbit
     this.bookHitMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(BOOK_W + 1.5, BOOK_D + 1.5),
@@ -338,10 +385,10 @@ export class GreatPlateauBookEngine {
     this.bookHitMesh.position.y = PAGE_Y;
     this.bookGroup.add(this.bookHitMesh);
 
-    // Static pop-up mounts
+    // Static pop-up mounts (left mount rides leftHalfPivot so it stays flush when open!)
     this.staticLeftMount = new THREE.Group();
-    this.staticLeftMount.position.set(0, PAGE_Y + 0.015, 0);
-    this.bookGroup.add(this.staticLeftMount);
+    this.staticLeftMount.position.set(0, 0.015, 0);
+    this.leftHalfPivot.add(this.staticLeftMount);
 
     this.staticRightMount = new THREE.Group();
     this.staticRightMount.position.set(0, PAGE_Y + 0.015, 0);
@@ -350,6 +397,200 @@ export class GreatPlateauBookEngine {
     this.ambientMount = new THREE.Group();
     this.ambientMount.position.set(0, PAGE_Y + 0.015, 0);
     this.bookGroup.add(this.ambientMount);
+  }
+
+  _buildFrontCover(coverW, coverD) {
+    const grp = new THREE.Group();
+    const cw = 1024;
+    const ch = Math.round(1024 * (coverD / coverW));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const g = canvas.getContext('2d');
+
+    // Deep Hyrule royal forest-slate hardcover linen base
+    const bg = g.createRadialGradient(cw * 0.5, ch * 0.46, 60, cw * 0.5, ch * 0.5, ch * 0.68);
+    bg.addColorStop(0, '#1e3a38');
+    bg.addColorStop(0.55, '#132728');
+    bg.addColorStop(1, '#0b171b');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, cw, ch);
+
+    // Subtle cotton paper fibre texture
+    if (this.paper && this.paper.sheet) {
+      g.save();
+      g.globalCompositeOperation = 'multiply';
+      g.globalAlpha = 0.45;
+      const pat = g.createPattern(this.paper.sheet, 'repeat');
+      if (pat) { g.fillStyle = pat; g.fillRect(0, 0, cw, ch); }
+      g.restore();
+    }
+
+    // Distant golden-teal silhouette of Hyrule hills & castle watermark on lower half
+    g.save();
+    g.fillStyle = 'rgba(218, 184, 108, 0.09)';
+    g.beginPath();
+    g.moveTo(70, ch * 0.78);
+    g.quadraticCurveTo(cw * 0.28, ch * 0.66, cw * 0.44, ch * 0.73);
+    g.lineTo(cw * 0.48, ch * 0.57); g.lineTo(cw * 0.50, ch * 0.51); g.lineTo(cw * 0.52, ch * 0.57);
+    g.lineTo(cw * 0.56, ch * 0.73);
+    g.quadraticCurveTo(cw * 0.75, ch * 0.65, cw - 70, ch * 0.78);
+    g.lineTo(cw - 70, ch - 82); g.lineTo(70, ch - 82); g.closePath();
+    g.fill();
+    g.restore();
+
+    // Ornate gold foil outer & inner double border + Sheikah corner diamonds
+    const pad = 48;
+    g.strokeStyle = '#d7b264';
+    g.lineWidth = 5;
+    g.strokeRect(pad, pad, cw - pad * 2, ch - pad * 2);
+    g.strokeStyle = 'rgba(215, 178, 100, 0.52)';
+    g.lineWidth = 2;
+    g.strokeRect(pad + 16, pad + 16, cw - (pad + 16) * 2, ch - (pad + 16) * 2);
+
+    // Corner decorative brackets & glowing Sheikah cyan accents
+    for (const [cx, cy] of [
+      [pad + 34, pad + 34], [cw - pad - 34, pad + 34],
+      [pad + 34, ch - pad - 34], [cw - pad - 34, ch - pad - 34],
+    ]) {
+      g.fillStyle = '#e5c476';
+      g.beginPath();
+      g.moveTo(cx, cy - 16); g.lineTo(cx + 16, cy); g.lineTo(cx, cy + 16); g.lineTo(cx - 16, cy);
+      g.closePath(); g.fill();
+      g.fillStyle = '#5bd9ff';
+      g.beginPath(); g.arc(cx, cy, 5, 0, Math.PI * 2); g.fill();
+    }
+
+    // Sheikah Eye golden crest at top center
+    g.save();
+    g.translate(cw * 0.5, 136);
+    g.strokeStyle = '#e4be73';
+    g.lineWidth = 3.5;
+    g.beginPath(); g.ellipse(0, 0, 44, 24, 0, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#5bd9ff';
+    g.beginPath(); g.arc(0, 0, 11, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.moveTo(0, 26); g.lineTo(0, 50); g.stroke();
+    g.beginPath(); g.arc(0, 58, 5, 0, Math.PI * 2); g.fill();
+    g.restore();
+
+    // Central Master Sword + Silent Princess glowing botanical crest
+    g.save();
+    g.translate(cw * 0.5, ch * 0.43);
+    // Soft cyan-gold medallion halo
+    const halo = g.createRadialGradient(0, 0, 18, 0, 0, 195);
+    halo.addColorStop(0, 'rgba(91, 217, 255, 0.28)');
+    halo.addColorStop(0.55, 'rgba(228, 190, 115, 0.12)');
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = halo;
+    g.beginPath(); g.arc(0, 0, 195, 0, Math.PI * 2); g.fill();
+
+    // Circular gold compass ring
+    g.strokeStyle = 'rgba(228, 190, 115, 0.72)';
+    g.lineWidth = 3;
+    g.beginPath(); g.arc(0, 0, 152, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(228, 190, 115, 0.35)';
+    g.lineWidth = 1.5;
+    g.beginPath(); g.arc(0, 0, 168, 0, Math.PI * 2); g.stroke();
+
+    // Master Sword blade & hilt
+    g.fillStyle = '#e8f1f5';
+    g.beginPath();
+    g.moveTo(0, -185); g.lineTo(15, -145); g.lineTo(12, 52); g.lineTo(-12, 52); g.lineTo(-15, -145);
+    g.closePath(); g.fill();
+    g.fillStyle = '#b4ccd8';
+    g.beginPath(); g.moveTo(0, -185); g.lineTo(12, 52); g.lineTo(0, 52); g.closePath(); g.fill();
+    // Winged crossguard
+    g.fillStyle = '#3b6ea5';
+    g.beginPath();
+    g.moveTo(-66, 36); g.lineTo(-18, 50); g.lineTo(0, 32); g.lineTo(18, 50); g.lineTo(66, 36);
+    g.lineTo(44, 68); g.lineTo(14, 64); g.lineTo(0, 76); g.lineTo(-14, 64); g.lineTo(-44, 68);
+    g.closePath(); g.fill();
+    g.fillStyle = '#f2ce74';
+    g.beginPath(); g.moveTo(0, 44); g.lineTo(11, 56); g.lineTo(0, 68); g.lineTo(-11, 56); g.closePath(); g.fill();
+    // Grip & pommel
+    g.fillStyle = '#2d4f7c';
+    g.fillRect(-7, 68, 14, 58);
+    g.fillStyle = '#e4be73';
+    g.beginPath(); g.arc(0, 134, 13, 0, Math.PI * 2); g.fill();
+
+    // Silent Princess petals blooming beside the blade
+    g.save();
+    g.translate(38, 16);
+    for (let i = 0; i < 5; i++) {
+      g.save();
+      g.rotate((i / 5) * Math.PI * 2 - 0.3);
+      g.fillStyle = i % 2 === 0 ? '#a8ecff' : '#d8f7ff';
+      g.beginPath();
+      g.ellipse(0, -24, 11, 24, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    g.fillStyle = '#ffe588';
+    g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.fill();
+    g.restore();
+    g.restore();
+
+    // ---- TYPOGRAPHY: 《塞尔达传说 · 旷野之息》 ----
+    g.textAlign = 'center';
+    g.fillStyle = '#d7b878';
+    g.font = '600 26px Georgia, serif';
+    g.fillText('THE LEGEND OF ZELDA', cw * 0.5, ch * 0.65);
+
+    // Main gold embossed Chinese title
+    g.save();
+    g.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    g.shadowBlur = 14;
+    g.shadowOffsetY = 5;
+    g.fillStyle = '#f7df9d';
+    g.font = '700 84px "Songti SC", "Noto Serif SC", "SimSun", Georgia, serif';
+    g.fillText('塞尔达传说', cw * 0.5, ch * 0.745);
+
+    g.fillStyle = '#fff1c4';
+    g.font = '700 94px "Songti SC", "Noto Serif SC", "SimSun", Georgia, serif';
+    g.fillText('旷 野 之 息', cw * 0.5, ch * 0.835);
+    g.restore();
+
+    // Decorative gold divider bar
+    g.strokeStyle = '#d7b264';
+    g.lineWidth = 2.5;
+    g.beginPath(); g.moveTo(cw * 0.24, ch * 0.872); g.lineTo(cw * 0.76, ch * 0.872); g.stroke();
+
+    g.fillStyle = '#9be8ff';
+    g.font = '600 28px Georgia, serif';
+    g.fillText('BREATH OF THE WILD', cw * 0.5, ch * 0.908);
+
+    g.fillStyle = 'rgba(228, 190, 115, 0.78)';
+    g.font = '500 21px "Songti SC", Georgia, serif';
+    g.fillText('初始台地 · 3D 互动纸艺立体书', cw * 0.5, ch * 0.946);
+
+    const coverTex = new THREE.CanvasTexture(canvas);
+    coverTex.colorSpace = THREE.SRGBColorSpace;
+    coverTex.anisotropy = this.paper?.map?.anisotropy || 4;
+
+    const plateGeo = new THREE.PlaneGeometry(coverW - 0.16, coverD - 0.16);
+    plateGeo.rotateX(-Math.PI / 2);
+    const plateMat = paperMaterial({
+      color: this.whitebox ? '#f2ede2' : '#ffffff',
+      map: this.whitebox ? null : coverTex,
+      normalMap: this.paper.normalMap,
+      normalScale: 0.35,
+      side: THREE.FrontSide,
+    });
+    const plateMesh = new THREE.Mesh(plateGeo, plateMat);
+    plateMesh.receiveShadow = true;
+    grp.add(plateMesh);
+
+    // Subtle 3D raised brass crest medallions at top & bottom of the cover for real tactile relief
+    const emblemMat = paperMaterial({ color: '#e2bd6c', emissive: '#3a2b10', emissiveIntensity: 0.2 });
+    const diamondGeo = new THREE.OctahedronGeometry(0.32, 0);
+    diamondGeo.scale(1, 0.22, 1);
+    for (const [ex, ez] of [[-coverW * 0.38, -coverD * 0.40], [coverW * 0.38, -coverD * 0.40], [-coverW * 0.38, coverD * 0.40], [coverW * 0.38, coverD * 0.40]]) {
+      const stud = new THREE.Mesh(diamondGeo, emblemMat);
+      stud.position.set(ex, 0.04, ez);
+      grp.add(stud);
+    }
+
+    return grp;
   }
 
   _initTurnLeaf() {
@@ -461,6 +702,11 @@ export class GreatPlateauBookEngine {
    */
   setBookPosManual(pos) {
     this.autoAnim = null;
+    if (this.closeProgress > 0.001 || this.closeAnim) {
+      this.closeAnim = null;
+      this.closeProgress = 0;
+      this._applyBookClose(0);
+    }
     const prev = this.bookPos;
     const next = clamp(pos, 0, Math.max(0, this.spreads.length - 1));
     if (Math.abs(next - prev) > 0.045 && this.audio) {
@@ -472,6 +718,12 @@ export class GreatPlateauBookEngine {
 
   /** Smoothly animate to a specific integer spread (clicking ticks, map cards, or prev/next arrows). */
   animateToPage(targetIdx) {
+    if (this.closeProgress > 0.001 || this.closeAnim) {
+      this.closeAnim = null;
+      this.closeProgress = 0;
+      this._applyBookClose(0);
+      this.resetView();
+    }
     const t = clamp(Math.round(targetIdx), 0, Math.max(0, this.spreads.length - 1));
     if (Math.abs(t - this.bookPos) < 0.002) {
       this.autoAnim = null;
@@ -487,6 +739,67 @@ export class GreatPlateauBookEngine {
     // Single turn ~1.15s; multi-page jump smoothly scales speed so it feels brisk without queuing
     const speed = dist <= 1.01 ? 0.88 : Math.min(2.6, dist / 1.05);
     this.autoAnim = { target: t, speed };
+  }
+
+  /** Smoothly close the hardcover book to present the embossed Zelda: Breath of the Wild cover! */
+  closeBook({ speed = 0.42, onDone = null } = {}) {
+    this.autoAnim = null;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const aspect = w / h;
+    // Frame the closed portrait hardcover heroically in center
+    this.targetOrbit = {
+      theta: 0.0,
+      phi: 0.56,
+      radius: aspect < 0.95 ? clamp(44 / Math.max(0.42, aspect), 48, 86) : 34.5,
+      targetY: 1.5,
+    };
+    this.closeAnim = { target: 1.0, speed, onDone };
+  }
+
+  /** Smoothly re-open the book from its closed cover back to the active spread. */
+  openBook({ speed = 0.72, onDone = null } = {}) {
+    if (this.closeProgress <= 0.001 && !this.closeAnim) {
+      if (onDone) onDone();
+      return;
+    }
+    this.resetView();
+    this.closeAnim = { target: 0.0, speed, onDone };
+  }
+
+  isBookClosed() {
+    return this.closeProgress > 0.02;
+  }
+
+  _applyBookClose(p) {
+    const cp = clamp(p, 0, 1);
+    const halfCoverW = BOOK_HALF_W + 0.825;
+
+    // 1) Fold active spread pop-ups flat first (0 .. 0.36)
+    const activeIdx = this.getCurrentSpreadIndex();
+    const sp = this.spreads[activeIdx];
+    if (sp && cp > 0.001) {
+      const popFold = 1 - smoothstep(0.0, 0.36, cp);
+      for (const h of sp.leftHinges) setHingeDirect(h, popFold);
+      for (const h of sp.rightHinges) setHingeDirect(h, popFold);
+      const showPops = cp < 0.38;
+      sp.leftGroup.visible = showPops;
+      sp.rightGroup.visible = showPops;
+      sp.ambientGroup.visible = cp < 0.25;
+    }
+
+    // 2) Swing left hardcover smoothly -PI onto right half (0.18 .. 1.0)
+    const swingT = easeInOutSine(smoothstep(0.18, 1.0, cp));
+    this.leftHalfPivot.rotation.z = -swingT * Math.PI;
+    this.leftHalfPivot.position.y = lerp(PAGE_Y, PAGE_Y + 0.06, swingT);
+
+    // 3) Center closed book cleanly in the starry viewport & lift bound spine
+    this.bookGroup.position.x = lerp(0, -halfCoverW / 2, swingT);
+    this.spineMesh.position.y = lerp(0.44, 1.02, swingT);
+
+    if (this.onCloseStateChange) {
+      this.onCloseStateChange(cp);
+    }
   }
 
   /** From half-page (e.g. 1.5), prev goes to floor (1); from full page (2.0), prev goes to 1. */
@@ -592,6 +905,7 @@ export class GreatPlateauBookEngine {
         const prevSp = this.spreads[this.lastActivePage];
         if (prevSp && prevSp.onLeave) prevSp.onLeave();
         this.lastActivePage = nearest;
+        if (sp && sp.onEnter) sp.onEnter();
       }
     } else {
       // Mid-turn between spread a and spread b = a + 1
@@ -665,7 +979,7 @@ export class GreatPlateauBookEngine {
   }
 
   _hitHotspot() {
-    if (!this.isSettledPage()) return null;
+    if (!this.isSettledPage() || this.closeProgress > 0.02) return null;
     const sp = this.spreads[this.getCurrentSpreadIndex()];
     if (!sp || !sp.interactives || !sp.interactives.length) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -704,7 +1018,7 @@ export class GreatPlateauBookEngine {
       // - Starry space outside the book -> always orbit camera (even mid-fold!)
       // - Book surface -> tap triggers hotspot (when settled); deliberate horizontal drag turns page
       const onHotspot = !!this._hitHotspot();
-      const onBook = onHotspot || this._hitBookSurface();
+      const onBook = this.closeProgress < 0.05 && (onHotspot || this._hitBookSurface());
       this.dragMode = onBook ? 'bookPending' : 'orbit';
     };
 
@@ -807,8 +1121,30 @@ export class GreatPlateauBookEngine {
       }
     }
 
-    // Update settled spread's independent story animations & natural micro-hints
-    if (this.isSettledPage()) {
+    // Advance book close/open animation
+    if (this.closeAnim) {
+      const diff = this.closeAnim.target - this.closeProgress;
+      const step = Math.sign(diff) * this.closeAnim.speed * dt;
+      if (Math.abs(diff) <= Math.abs(step) + 0.002) {
+        const doneCb = this.closeAnim.onDone;
+        const target = this.closeAnim.target;
+        this.closeProgress = target;
+        this.closeAnim = null;
+        this._applyBookClose(target);
+        if (target >= 0.99 && this.audio && this.audio.playBookClose) {
+          this.audio.playBookClose();
+        } else if (target <= 0.01) {
+          this._applyBookPos(this.bookPos, { silent: true });
+        }
+        if (doneCb) doneCb();
+      } else {
+        this.closeProgress += step;
+        this._applyBookClose(this.closeProgress);
+      }
+    }
+
+    // Update settled spread's independent story animations & natural micro-hints (only while open!)
+    if (this.isSettledPage() && this.closeProgress < 0.01) {
       const sp = this.spreads[this.getCurrentSpreadIndex()];
       if (sp && sp.update) {
         sp.update(dt, this.elapsed, this);

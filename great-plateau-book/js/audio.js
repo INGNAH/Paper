@@ -145,6 +145,128 @@ export class GreatPlateauAudio {
     osc.stop(now + 0.17);
   }
 
+  /** Playful paper "poof!" pop when apple transforms into baked apple */
+  playPoof() {
+    if (this.muted) return;
+    this.paper.flap({ size: 0.42, up: true, pan: -0.1 });
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = this._track(ctx.createOscillator());
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(310, now + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
+  /** Soft warm paper nibble when Link eats the baked apple */
+  playMunch() {
+    if (this.muted) return;
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const t = now + i * 0.22;
+      const len = Math.floor(ctx.sampleRate * 0.09);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let k = 0; k < len; k++) d[k] = (Math.random() * 2 - 1) * Math.exp(-k / (len * 0.4));
+      const src = this._track(ctx.createBufferSource());
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 950 + i * 220; bp.Q.value = 1.6;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      src.connect(bp).connect(g).connect(ctx.destination);
+      src.start(t);
+    }
+  }
+
+  /** Brisk sword slash swoosh + crisp impact when Link knocks down the Bokoblin */
+  playSwordSlash() {
+    if (this.muted) return;
+    this.paper.flap({ size: 0.65, up: true, pan: 0.05 });
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.24);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    const src = this._track(ctx.createBufferSource());
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1400, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.22);
+    bp.Q.value = 1.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    src.connect(bp).connect(g).connect(ctx.destination);
+    src.start(now);
+  }
+
+  /** Warm whoosh ignition when Link lights the wooden torch */
+  playTorchLight() {
+    if (this.muted) return;
+    this.playFireCrackle();
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = this._track(ctx.createOscillator());
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.24);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.06, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  /** Satisfying hardcover book close thud + warm final storybook chord */
+  playBookClose() {
+    if (this.muted) return;
+    this.paper.flap({ size: 0.95, up: false, pan: 0 });
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Soft hardcover thud
+    const thud = this._track(ctx.createOscillator());
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(115, now);
+    thud.frequency.exponentialRampToValueAtTime(46, now + 0.18);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.15, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    thud.connect(tg).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.24);
+    // Warm closing storybook triad
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, i) => {
+      const t = now + 0.14 + i * 0.11;
+      const osc = this._track(ctx.createOscillator());
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t);
+      g.gain.linearRampToValueAtTime(0.045, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.15);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.2);
+    });
+  }
+
   /** Warm soaring wind as the paraglider opens */
   playGliderWind() {
     if (this.muted) return;

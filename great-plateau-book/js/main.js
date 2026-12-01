@@ -1,7 +1,7 @@
 // great-plateau-book/js/main.js
-// Main controller: unified bookPos (0..4) slider, optional reader-triggered Story Tour with
-// token-safe pause/resume & instant manual preemption, isolated explicit demo recorder with Escape/Stop,
-// decoupled story interactions, and synchronized bilingual UI + printed folio textures.
+// Main controller: unified bookPos (0..4) slider, Automated Story Tour director (automatically triggers
+// each spread's interactions in sequence -> turns page -> closes hardcover to show Zelda cover!),
+// token-safe pause/resume & instant manual preemption, isolated QA demo recorder, and bilingual UI sync.
 import { GreatPlateauAudio } from './audio.js';
 import { GreatPlateauBookEngine } from './book-engine.js';
 import { createAllSpreads } from './spreads.js';
@@ -12,6 +12,7 @@ const isWhitebox = params.get('whitebox') === '1';
 const hideHudInit = params.get('nohud') === '1';
 const startPageParam = Number(params.get('page') || 0);
 const startGliding = params.get('glide') === '1';
+const startClosed = params.get('cover') === '1';
 const showRecordControl = params.get('captureDemo') === '1';
 
 const $ = (sel) => document.querySelector(sel);
@@ -22,15 +23,15 @@ const appState = {
   fourthShrineCleared: false,
   pageHintDismissed: [false, false, false, false, false],
   page5Ended: startGliding,
+  bookClosed: false,
   activeReply: null, // { pageIdx, key }
 };
 
-// Story Tour playback state (NEVER starts automatically on page load)
-const DEFAULT_TOUR_DWELL_MS = 4500;
+// Story Tour director state (NEVER starts automatically on page load)
 let touring = false;
 let tourTimer = null;
 let tourToken = 0; // Monotonic guard: stale timers can NEVER reclaim control!
-let tourDwellMs = DEFAULT_TOUR_DWELL_MS;
+let closeDelayTimer = null;
 
 // Explicit demo recording state (strictly isolated from reader controls)
 let recordingDemo = false;
@@ -49,8 +50,22 @@ const engine = new GreatPlateauBookEngine($('#stage'), {
     syncSliderAndPageLabel(st);
     syncChapterHUD(st);
   },
+  onCloseStateChange: (cp) => {
+    const wasClosed = appState.bookClosed;
+    appState.bookClosed = cp > 0.5;
+    if (wasClosed !== appState.bookClosed) {
+      syncChapterHUD({
+        bookPos: engine.bookPos,
+        settled: engine.isSettledPage(),
+        pageIndex: Math.floor(engine.bookPos),
+        nextIndex: Math.min(4, Math.floor(engine.bookPos) + 1),
+        frac: engine.bookPos - Math.floor(engine.bookPos),
+      });
+    }
+  },
   onManualControl: () => {
     // Any direct drag on the 3D book surface immediately preempts story tour!
+    clearTimeout(closeDelayTimer);
     stopTour({ clearAutoAnim: false });
   },
   onInteract: (pageIdx, _id, res) => {
@@ -68,7 +83,7 @@ const engine = new GreatPlateauBookEngine($('#stage'), {
         replyTimer = setTimeout(() => {
           appState.activeReply = null;
           renderSubtitle();
-        }, 4200);
+        }, 4600);
       }
     }
     syncHintVisibility(pageIdx);
@@ -83,6 +98,21 @@ const builders = createAllSpreads({
     engine.refreshPageTextures();
     renderOrbsBadge();
   },
+  onFlightFinished: () => {
+    // Once Link finishes soaring toward Hyrule Castle on Page 5, smoothly close the book to reveal the Zelda cover!
+    if (recordingDemo || startGliding) return;
+    clearTimeout(closeDelayTimer);
+    closeDelayTimer = setTimeout(() => {
+      if (engine.getCurrentSpreadIndex() === 4 && engine.isSettledPage() && appState.page5Ended && !engine.isBookClosed()) {
+        engine.closeBook({
+          speed: 0.42,
+          onDone: () => {
+            if (touring) stopTour({ clearAutoAnim: true });
+          },
+        });
+      }
+    }, 1500);
+  },
 });
 engine.registerSpreads(builders);
 
@@ -92,9 +122,15 @@ if (hideHudInit) {
 if (startPageParam > 0 && startPageParam <= 4) {
   engine.setBookPosManual(startPageParam);
 }
+if (startClosed) {
+  engine.setBookPosManual(4);
+  engine.closeBook({ speed: 10.0 });
+}
 
 // ---------------------------------------------------------------------------
-// Story Tour Playback (Reader-triggered, token-guarded, zero backward jumps)
+// Automated Story Tour Director
+// Automatically triggers every interactive animation on each page -> turns page ->
+// flies off on Page 5 -> closes the hardcover to reveal the Zelda cover!
 // ---------------------------------------------------------------------------
 function renderTourButton() {
   const ui = UI_TEXT[appState.lang];
@@ -117,47 +153,101 @@ function stopTour({ clearAutoAnim = true } = {}) {
   if (wasTouring) renderTourButton();
 }
 
-function scheduleNextTourTick(myToken) {
-  if (!touring || myToken !== tourToken) return;
-
-  // Wait until any ongoing page-turn animation finishes settling
-  if (engine.autoAnim) {
-    tourTimer = setTimeout(() => scheduleNextTourTick(myToken), 80);
-    return;
-  }
-
-  // Reached final spread (05 / 05): stop gracefully and restore button to Start
-  if (engine.bookPos >= 3.996) {
-    stopTour({ clearAutoAnim: true });
-    return;
-  }
-
-  // Dwell on the fully open spread, then smoothly turn to the next spread
-  tourTimer = setTimeout(() => {
-    if (!touring || myToken !== tourToken) return;
-    engine.stepNext();
-    scheduleNextTourTick(myToken);
-  }, tourDwellMs);
+function resetAllBookProgress() {
+  clearTimeout(closeDelayTimer);
+  appState.fourthShrineCleared = false;
+  appState.pageHintDismissed = [false, false, false, false, false];
+  appState.page5Ended = false;
+  appState.activeReply = null;
+  appState.bookClosed = false;
+  engine.spreads.forEach((sp) => {
+    if (sp.resetSpread) sp.resetSpread();
+  });
+  $('#btnReplay').classList.remove('visible');
+  renderOrbsBadge();
 }
 
-function startTour({ dwellMs = DEFAULT_TOUR_DWELL_MS } = {}) {
-  if (recordingDemo && dwellMs === DEFAULT_TOUR_DWELL_MS) return;
+function runSpreadAutoSequence(myToken, pageIdx, stepIdx) {
+  if (!touring || myToken !== tourToken) return;
+
+  // Wait until any page-turn or book-open animation finishes settling
+  if (engine.autoAnim || engine.closeAnim) {
+    tourTimer = setTimeout(() => runSpreadAutoSequence(myToken, pageIdx, stepIdx), 80);
+    return;
+  }
+
+  const sp = engine.spreads[pageIdx];
+  const steps = sp?.autoSteps || [];
+
+  // Execute the next interactive cue on this spread
+  if (stepIdx < steps.length) {
+    const step = steps[stepIdx];
+    window.__gpBook.triggerHotspot(pageIdx, step.id);
+    tourTimer = setTimeout(() => {
+      runSpreadAutoSequence(myToken, pageIdx, stepIdx + 1);
+    }, step.waitMs);
+    return;
+  }
+
+  // All interactive cues on this spread have finished!
+  if (pageIdx < engine.spreads.length - 1) {
+    // Smoothly turn to the next spread, then wait briefly for entrance choreography before triggering its cues
+    engine.stepNext();
+    const nextIdx = pageIdx + 1;
+    const waitSettled = () => {
+      if (!touring || myToken !== tourToken) return;
+      if (engine.autoAnim) {
+        tourTimer = setTimeout(waitSettled, 80);
+        return;
+      }
+      // Give Page 3 slightly longer entrance pause so Link walks out from bushes & Bokoblins charge out first!
+      const settleDwell = nextIdx === 2 ? 2400 : 1000;
+      tourTimer = setTimeout(() => runSpreadAutoSequence(myToken, nextIdx, 0), settleDwell);
+    };
+    tourTimer = setTimeout(waitSettled, 120);
+  } else {
+    // Page 5 finished: smoothly close the book to showcase the Zelda: Breath of the Wild cover!
+    clearTimeout(closeDelayTimer);
+    engine.closeBook({
+      speed: 0.42,
+      onDone: () => {
+        if (myToken === tourToken) stopTour({ clearAutoAnim: true });
+      },
+    });
+  }
+}
+
+function startTour({ dwellMs = null } = {}) {
+  if (recordingDemo && dwellMs === null) return;
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: false });
   tourToken += 1;
   const myToken = tourToken;
   touring = true;
-  tourDwellMs = dwellMs;
   audio.unlock();
 
-  // If already at the final spread, wrap cleanly back to spread 1;
-  // if paused mid-turn (e.g. 1.4), continue forward to ceil(bookPos) = 2.0 (NEVER move backward!)
-  if (engine.bookPos >= 3.996) {
+  // If book is closed on cover or already finished at final spread, reopen cleanly & start full show from Page 1!
+  if (engine.isBookClosed() || (engine.bookPos >= 3.996 && appState.page5Ended)) {
+    resetAllBookProgress();
     engine.setBookPosManual(0);
+    engine.resetView();
   } else if (!engine.isSettledPage()) {
+    // If paused mid-turn, continue forward to ceil(bookPos) (NEVER move backward!)
     engine.animateToPage(Math.ceil(engine.bookPos));
   }
   renderTourButton();
-  scheduleNextTourTick(myToken);
+
+  const waitAndStart = () => {
+    if (!touring || myToken !== tourToken) return;
+    if (engine.autoAnim || engine.closeAnim) {
+      tourTimer = setTimeout(waitAndStart, 80);
+      return;
+    }
+    const curIdx = engine.getCurrentSpreadIndex();
+    const initialDwell = dwellMs != null ? dwellMs : (curIdx === 2 ? 2200 : 900);
+    tourTimer = setTimeout(() => runSpreadAutoSequence(myToken, curIdx, 0), initialDwell);
+  };
+  waitAndStart();
 }
 
 // ---------------------------------------------------------------------------
@@ -212,16 +302,24 @@ function syncHintVisibility(pageIdx) {
   const hintEl = $('#chapterHint');
   const settled = engine.isSettledPage();
   const dismissed = appState.pageHintDismissed[pageIdx];
-  hintEl.classList.toggle('hidden', !settled || dismissed);
+  hintEl.classList.toggle('hidden', !settled || dismissed || appState.bookClosed);
 }
 
 function renderSubtitle() {
   const idx = engine.getCurrentSpreadIndex();
+  const ui = UI_TEXT[appState.lang];
   const ch = CHAPTERS[idx][appState.lang];
   const bodyEl = $('#storyBody');
 
+  if (appState.bookClosed) {
+    bodyEl.textContent = ui.coverCaption;
+    bodyEl.classList.add('ending');
+    bodyEl.classList.remove('reply');
+    return;
+  }
+
   if (idx === 4 && appState.page5Ended) {
-    bodyEl.textContent = UI_TEXT[appState.lang].endingCaption;
+    bodyEl.textContent = ui.endingCaption;
     bodyEl.classList.add('ending');
     return;
   }
@@ -257,10 +355,10 @@ function syncChapterHUD(st) {
   $('#btnMap').textContent = ui.map;
   $('#btnMute').textContent = audio.muted ? ui.soundOff : ui.soundOn;
   $('#btnReplay').textContent = ui.replay;
-  $('#btnReplay').classList.toggle('visible', idx === 4 && appState.page5Ended);
+  $('#btnReplay').classList.toggle('visible', appState.bookClosed || (idx === 4 && appState.page5Ended));
 
-  $('#chapterTag').textContent = ch.tag;
-  $('#chapterTitle').textContent = ch.title;
+  $('#chapterTag').textContent = appState.bookClosed ? ui.coverTag : ch.tag;
+  $('#chapterTitle').textContent = appState.bookClosed ? ui.coverTitle : ch.title;
   $('#chapterHint').textContent = ch.hint;
   $('#rotateTip').textContent = ui.rotateTip;
 
@@ -294,6 +392,7 @@ function renderMapModal() {
   grid.querySelectorAll('.map-card').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (recordingDemo) return;
+      clearTimeout(closeDelayTimer);
       stopTour({ clearAutoAnim: true });
       const idx = Number(btn.dataset.idx);
       $('#mapModal').classList.remove('open');
@@ -331,7 +430,7 @@ const grabSlider = (e) => {
   if (recordingDemo) return;
   e.stopPropagation();
   sliderActive = true;
-  // Cancel tour timer & autoAnim WITHOUT overwriting slider's new target position!
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: true });
 };
 bookSlider.addEventListener('pointerdown', grabSlider);
@@ -339,11 +438,11 @@ bookSlider.addEventListener('touchstart', grabSlider, { passive: true });
 bookSlider.addEventListener('input', (e) => {
   if (recordingDemo) return;
   sliderActive = true;
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: true });
   engine.setBookPosManual(Number(e.target.value) / 100);
 });
 const releaseSlider = () => {
-  // Crucially: DO NOT snap or resume tour! Book stays right where user let go.
   sliderActive = false;
 };
 bookSlider.addEventListener('pointerup', releaseSlider);
@@ -352,24 +451,25 @@ bookSlider.addEventListener('change', releaseSlider);
 window.addEventListener('pointerup', releaseSlider);
 window.addEventListener('touchend', releaseSlider);
 
-// Five chapter tick buttons: preempt tour & snap smoothly to chapter
 document.querySelectorAll('.tick-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     if (recordingDemo) return;
+    clearTimeout(closeDelayTimer);
     stopTour({ clearAutoAnim: true });
     const idx = Number(btn.dataset.page);
     engine.animateToPage(idx);
   });
 });
 
-// Prev / Next arrows: preempt tour; from half-page (e.g. 1.5), prev -> 1, next -> 2!
 $('#btnPrev').addEventListener('click', () => {
   if (recordingDemo) return;
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: true });
   engine.stepPrev();
 });
 $('#btnNext').addEventListener('click', () => {
   if (recordingDemo) return;
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: true });
   engine.stepNext();
 });
@@ -381,7 +481,6 @@ $('#btnTour').addEventListener('click', () => {
   else startTour();
 });
 
-// Non-destructive utility buttons (keep bookPos intact!)
 $('#btnReset').addEventListener('click', () => {
   if (recordingDemo) return;
   engine.resetView();
@@ -394,9 +493,21 @@ $('#btnMute').addEventListener('click', () => {
 
 $('#btnReplay').addEventListener('click', () => {
   if (recordingDemo) return;
+  clearTimeout(closeDelayTimer);
+  stopTour({ clearAutoAnim: true });
+  audio.stopAllCues();
+  if (engine.isBookClosed()) {
+    resetAllBookProgress();
+    engine.openBook({
+      speed: 0.78,
+      onDone: () => {
+        engine.animateToPage(0);
+      },
+    });
+    return;
+  }
   const sp5 = engine.spreads[4];
   if (sp5 && sp5.replayFlight) {
-    audio.stopAllCues();
     appState.page5Ended = false;
     appState.pageHintDismissed[4] = false;
     appState.activeReply = null;
@@ -409,6 +520,7 @@ $('#btnReplay').addEventListener('click', () => {
 
 $('#btnMap').addEventListener('click', () => {
   if (recordingDemo) return;
+  clearTimeout(closeDelayTimer);
   stopTour({ clearAutoAnim: true });
   renderMapModal();
   $('#mapModal').classList.add('open');
@@ -418,7 +530,6 @@ $('#mapModal').addEventListener('click', (e) => {
   if (e.target.id === 'mapModal') $('#mapModal').classList.remove('open');
 });
 
-// Keyboard navigation: arrows step full pages, Shift+arrows nudge by 0.15, Escape exits recording or modal
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (recordingDemo && activeRecorder) {
@@ -436,24 +547,24 @@ window.addEventListener('keydown', (e) => {
   if (document.getElementById('mapModal').classList.contains('open')) return;
 
   if (e.key === 'ArrowRight') {
+    clearTimeout(closeDelayTimer);
     stopTour({ clearAutoAnim: true });
     if (e.shiftKey) engine.setBookPosManual(engine.bookPos + 0.15);
     else engine.stepNext();
   } else if (e.key === 'ArrowLeft') {
+    clearTimeout(closeDelayTimer);
     stopTour({ clearAutoAnim: true });
     if (e.shiftKey) engine.setBookPosManual(engine.bookPos - 0.15);
     else engine.stepPrev();
   }
 });
 
-// Pause tour cleanly when tab moves to background (never resumes unexpectedly on return!)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     stopTour({ clearAutoAnim: true });
   }
 });
 
-// Explicit QA Recording Button (only visible when ?captureDemo=1; NEVER auto-runs on page load!)
 if (showRecordControl) {
   recordBtn = document.createElement('button');
   recordBtn.id = 'btnRecordDemo';
@@ -466,6 +577,7 @@ if (showRecordControl) {
       activeRecorder.cancel();
       return;
     }
+    clearTimeout(closeDelayTimer);
     stopTour({ clearAutoAnim: true });
     setRecordingLock(true);
     try {
@@ -483,7 +595,6 @@ if (showRecordControl) {
     } finally {
       activeRecorder = null;
       setRecordingLock(false);
-      // Restore prev/next disabled states cleanly based on resting bookPos
       syncSliderAndPageLabel({
         bookPos: engine.bookPos,
         settled: engine.isSettledPage(),
@@ -496,17 +607,20 @@ if (showRecordControl) {
 }
 
 // ---------------------------------------------------------------------------
-// Clean Verification API (window.__gpBook)
+// Verification & Automation API (window.__gpBook)
 // ---------------------------------------------------------------------------
 window.__gpBook = {
   engine,
   appState,
-  setPos: (p) => { stopTour({ clearAutoAnim: true }); engine.setBookPosManual(p); },
-  animateTo: (i) => { stopTour({ clearAutoAnim: true }); engine.animateToPage(i); },
-  stepPrev: () => { stopTour({ clearAutoAnim: true }); engine.stepPrev(); },
-  stepNext: () => { stopTour({ clearAutoAnim: true }); engine.stepNext(); },
+  setPos: (p) => { clearTimeout(closeDelayTimer); stopTour({ clearAutoAnim: true }); engine.setBookPosManual(p); },
+  animateTo: (i) => { clearTimeout(closeDelayTimer); stopTour({ clearAutoAnim: true }); engine.animateToPage(i); },
+  stepPrev: () => { clearTimeout(closeDelayTimer); stopTour({ clearAutoAnim: true }); engine.stepPrev(); },
+  stepNext: () => { clearTimeout(closeDelayTimer); stopTour({ clearAutoAnim: true }); engine.stepNext(); },
   startTour: (opts) => startTour(opts),
   stopTour: () => stopTour({ clearAutoAnim: true }),
+  closeBook: (opts) => engine.closeBook(opts),
+  openBook: (opts) => engine.openBook(opts),
+  resetAll: () => { resetAllBookProgress(); engine.setBookPosManual(0); engine.resetView(); },
   setOrbit: (theta, phi, radius) => {
     engine.orbit.theta = engine.targetOrbit.theta = theta;
     engine.orbit.phi = engine.targetOrbit.phi = phi;
@@ -526,6 +640,8 @@ window.__gpBook = {
   getState: () => ({
     bookPos: Number(engine.bookPos.toFixed(3)),
     settled: engine.isSettledPage(),
+    closeProgress: Number(engine.closeProgress.toFixed(3)),
+    bookClosed: appState.bookClosed,
     touring,
     recordingDemo,
     autoAnim: engine.autoAnim ? { ...engine.autoAnim } : null,

@@ -15,7 +15,7 @@ const BASE_CARD = { thickness: T, edgeWidth: 0.036, pxPerUnit: 84, back: 'mirror
 // ---------------------------------------------------------------------------
 // 1. LINK — Articulated 3D Papercraft Hero Puppet
 // ---------------------------------------------------------------------------
-export function createLinkPuppet(paper, { seed = 10, withShield = false, withSword = false } = {}) {
+export function createLinkPuppet(paper, { seed = 10, withShield = false, withSword = false, withTorch = false, withHeldApple = false } = {}) {
   const root = new THREE.Group();
   root.name = 'LinkPuppet';
 
@@ -304,6 +304,94 @@ export function createLinkPuppet(paper, { seed = 10, withShield = false, withSwo
     rightArm.handMount.add(swordMesh);
   }
 
+  // ---- Optional Wooden Torch (Page 4 Snow Mountain ignition & shrine run!) ----
+  let torchGroup = null;
+  let torchFlameA = null;
+  let torchFlameB = null;
+  if (withTorch) {
+    torchGroup = new THREE.Group();
+    const stickPts = [
+      [-0.06, -0.14], [0.06, -0.14], [0.09, 0.78], [0.16, 0.96], [0.14, 1.18],
+      [-0.14, 1.18], [-0.16, 0.96], [-0.09, 0.78],
+    ];
+    const stick = makeCard(stickPts, {
+      ...BASE_CARD, paper, seed: seed + 48, thickness: 0.06,
+      paint: (P) => {
+        P.gradient('#805734', '#57391f', 0.35);
+        // Wrapped pitch-soaked torch head
+        P.layer((g) => { g.fillRect(-0.16, 0.86, 0.32, 0.32); }, '#3d2c20', { lip: 0.75, depth: 0.5 });
+      },
+    });
+    torchGroup.add(stick);
+
+    const makeMiniFlame = (w, h, colA, colB, sOff) => makeCard([
+      [-w * 0.45, 0], [w * 0.45, 0], [w * 0.52, h * 0.36], [0, h], [-w * 0.52, h * 0.36],
+    ], {
+      ...BASE_CARD, paper, seed: seed + sOff, thickness: 0.04, glowColor: '#ffad36', glow: 2.0,
+      paint: (P) => {
+        P.gradient(colA, colB, 0.2);
+        P.layer((g) => {
+          g.beginPath(); g.moveTo(-w * 0.24, 0.04); g.quadraticCurveTo(0, h * 0.8, w * 0.24, 0.04); g.closePath(); g.fill();
+        }, '#ffe88a', { lip: 0.7, depth: 0.4 });
+        P.glow((g) => { g.beginPath(); g.ellipse(0, h * 0.42, w * 0.36, h * 0.38, 0, 0, Math.PI * 2); g.fill(); });
+      },
+    });
+    torchFlameA = makeMiniFlame(0.46, 0.78, '#ff6822', '#cf3812', 49);
+    torchFlameA.position.set(0, 1.14, 0.02);
+    torchFlameA.visible = false;
+    torchFlameB = makeMiniFlame(0.38, 0.66, '#ffa22e', '#de5318', 50);
+    torchFlameB.rotation.y = Math.PI * 0.48;
+    torchFlameB.position.set(0, 1.14, -0.02);
+    torchFlameB.visible = false;
+    torchGroup.add(torchFlameA, torchFlameB);
+
+    torchGroup.position.set(0.02, -0.02, 0.10);
+    // Rotate +85 deg around X in handMount so when the forearm is raised forward (~-80 deg),
+    // the torch stands straight UPRIGHT with the burning flame high on top!
+    torchGroup.rotation.x = 1.48;
+    torchGroup.visible = false;
+    rightArm.handMount.add(torchGroup);
+  }
+
+  // ---- Optional Held Roasted Apple (Page 2 eating animation!) ----
+  let heldAppleMesh = null;
+  if (withHeldApple) {
+    const aPts = [
+      [-0.14, 0], [0.14, 0], [0.26, 0.12], [0.27, 0.32], [0.15, 0.44], [0, 0.41],
+      [-0.15, 0.44], [-0.27, 0.32], [-0.26, 0.12],
+    ];
+    heldAppleMesh = makeCard(aPts, {
+      ...BASE_CARD, paper, seed: seed + 52, thickness: 0.055,
+      paint: (P) => {
+        P.gradient('#8a2d1b', '#56180e', 0.35);
+        P.layer((g) => { g.beginPath(); g.ellipse(-0.06, 0.25, 0.09, 0.12, -0.2, 0, Math.PI * 2); g.fill(); }, '#c77a3a', { lip: 0.7, depth: 0.4 });
+      },
+    });
+    heldAppleMesh.position.set(0, -0.08, 0.12);
+    heldAppleMesh.visible = false;
+    rightArm.handMount.add(heldAppleMesh);
+  }
+
+  function setEquip({ shield, sword, torch, torchLit, heldApple } = {}) {
+    if (shield !== undefined && shieldMesh) shieldMesh.visible = !!shield;
+    if (sword !== undefined && swordMesh) swordMesh.visible = !!sword;
+    if (torch !== undefined && torchGroup) torchGroup.visible = !!torch;
+    if (torchLit !== undefined && torchFlameA && torchFlameB) {
+      torchFlameA.visible = !!torchLit;
+      torchFlameB.visible = !!torchLit;
+    }
+    if (heldApple !== undefined && heldAppleMesh) heldAppleMesh.visible = !!heldApple;
+  }
+
+  function updateTorchFlame(t) {
+    if (torchFlameA && torchFlameA.visible) {
+      torchFlameA.rotation.z = Math.sin(t * 13) * 0.16;
+      torchFlameA.scale.y = 1 + Math.sin(t * 16) * 0.14;
+      torchFlameB.rotation.z = -Math.cos(t * 15) * 0.16;
+      torchFlameB.scale.y = 1 + Math.cos(t * 14) * 0.14;
+    }
+  }
+
   // ---- Pose Controller covering all 5 required action silhouettes ----
   function setPose(name, phase = 0) {
     // Reset defaults cleanly
@@ -373,6 +461,63 @@ export function createLinkPuppet(paper, { seed = 10, withShield = false, withSwo
       leftArm.elbow.rotation.set(-0.62, 0.35, 0.38);
       rightArm.shoulder.rotation.set(-1.12 - rub, -0.28, -0.36);
       rightArm.elbow.rotation.set(-0.62, -0.35, -0.38);
+    } else if (name === 'eatApple') {
+      // phase 0..1: lifts roasted apple right to mouth and munches happily!
+      const k = Math.max(0, Math.min(1, phase));
+      const munch = k > 0.35 ? Math.sin((k - 0.35) * Math.PI * 6) : 0;
+      bodyRoot.position.y = 1.25;
+      torsoPivot.rotation.x = 0.06;
+      headPivot.rotation.x = 0.08 + munch * 0.14;
+      leftArm.shoulder.rotation.z = -0.14;
+      rightArm.shoulder.rotation.set(-1.35 * Math.min(1, k * 2.4), -0.25, -0.25);
+      rightArm.elbow.rotation.set(-1.15 * Math.min(1, k * 2.4) + munch * 0.18, 0, -0.32);
+    } else if (name === 'drawWeapon') {
+      // Brisk unsheathing motion pulling shield & sword out into combat stance
+      const k = Math.max(0, Math.min(1, phase));
+      bodyRoot.position.y = 1.25 - k * 0.19;
+      leftLeg.rotation.x = -0.28 * k;
+      rightLeg.rotation.x = 0.32 * k;
+      torsoPivot.rotation.x = 0.18 * k;
+      torsoPivot.rotation.y = -0.22 * k;
+      leftArm.shoulder.rotation.set(-0.85 * k, 0, 0.42 * k);
+      leftArm.elbow.rotation.x = -0.45 * k;
+      rightArm.shoulder.rotation.set(-0.45 * k, 0, 0.35 * k);
+      rightArm.elbow.rotation.x = -0.35 * k;
+    } else if (name === 'slash') {
+      // Decisive sword follow-through slash knocking down the Bokoblin!
+      const k = Math.max(0, Math.min(1, phase));
+      const swing = Math.sin(k * Math.PI);
+      bodyRoot.position.y = 1.04;
+      leftLeg.rotation.x = -0.36;
+      rightLeg.rotation.x = 0.42;
+      torsoPivot.rotation.x = 0.22;
+      torsoPivot.rotation.y = -0.35 + k * 0.85;
+      leftArm.shoulder.rotation.set(-0.95, 0, 0.58);
+      leftArm.elbow.rotation.x = -0.5;
+      rightArm.shoulder.rotation.set(-1.75 + k * 1.45, -0.35 + k * 0.75, 0.65 - swing * 1.2);
+      rightArm.elbow.rotation.x = -0.22;
+    } else if (name === 'reachTorch') {
+      // Leaning forward, extending the torch head slightly forward-up directly into the campfire flames!
+      const k = Math.max(0, Math.min(1, phase));
+      bodyRoot.position.y = 1.04;
+      leftLeg.rotation.x = -0.22;
+      rightLeg.rotation.x = 0.22;
+      torsoPivot.rotation.x = 0.30;
+      headPivot.rotation.x = 0.16;
+      leftArm.shoulder.rotation.set(-0.52, 0, 0.18);
+      rightArm.shoulder.rotation.set(-0.78 - k * 0.18, -0.14, -0.06);
+      rightArm.elbow.rotation.x = -0.22;
+    } else if (name === 'carryTorch') {
+      // Running briskly up the snowy trail holding the burning torch straight UPRIGHT in front (flame on top!)
+      const s = Math.sin(phase);
+      bodyRoot.position.y = 1.25 + Math.abs(s) * 0.1;
+      torsoPivot.rotation.x = 0.10;
+      leftLeg.rotation.x = s * 0.56;
+      rightLeg.rotation.x = -s * 0.56;
+      leftArm.shoulder.rotation.x = -s * 0.58;
+      leftArm.elbow.rotation.x = -0.45;
+      rightArm.shoulder.rotation.set(-0.96 + Math.sin(phase * 0.5) * 0.06, 0, 0.14);
+      rightArm.elbow.rotation.x = -0.46;
     } else if (name === 'glider') {
       // Both arms raised straight overhead grasping the SAME horizontal glider bar!
       bodyRoot.position.y = 1.20;
@@ -391,7 +536,8 @@ export function createLinkPuppet(paper, { seed = 10, withShield = false, withSwo
   setPose('lookout', 0);
   root.userData = {
     bodyRoot, torsoPivot, headPivot, leftLeg, rightLeg, leftArm, rightArm,
-    shieldMesh, swordMesh, slateCard, setPose,
+    shieldMesh, swordMesh, slateCard, torchGroup, torchFlameA, torchFlameB, heldAppleMesh,
+    setPose, setEquip, updateTorchFlame,
   };
   return root;
 }
@@ -631,11 +777,12 @@ export function createBokoblinPuppet(paper, { seed = 90, role = 'attacker' } = {
     paint: (P) => { P.gradient('#d4523f', '#a63628', 0.35); },
   }));
 
-  if (role === 'attacker' || role === 'peek') {
+  let clubMesh = null;
+  if (role === 'attacker' || role === 'peek' || role === 'lookout') {
     const clubPts = [
       [-0.08, -0.18], [0.08, -0.18], [0.14, 0.45], [0.28, 0.95], [0.22, 1.38], [0.0, 1.48], [-0.24, 1.32], [-0.26, 0.88], [-0.12, 0.42],
     ];
-    const club = makeCard(clubPts, {
+    clubMesh = makeCard(clubPts, {
       ...BASE_CARD, paper, seed: seed + 7, thickness: 0.075,
       paint: (P) => {
         P.gradient('#855c38', '#5c3c20', 0.35);
@@ -646,12 +793,21 @@ export function createBokoblinPuppet(paper, { seed = 90, role = 'attacker' } = {
         });
       },
     });
-    club.position.set(0.04, -0.58, 0.08);
-    club.rotation.z = -0.35;
-    clubArmPivot.add(club);
+    clubMesh.position.set(0.04, -0.58, 0.08);
+    clubMesh.rotation.z = -0.35;
+    clubArmPivot.add(clubMesh);
   }
   bodyRoot.add(clubArmPivot);
 
-  root.userData = { bodyRoot, headPivot, leftArmPivot, clubArmPivot };
+  // Separate dropped club resting flat on the ground when Bokoblin panics & drops weapon!
+  const droppedClub = clubMesh ? clubMesh.clone() : null;
+  if (droppedClub) {
+    droppedClub.visible = false;
+    droppedClub.rotation.set(-Math.PI / 2, 0.4, 0.8);
+    droppedClub.position.set(0.35, 0.12, 0.35);
+    root.add(droppedClub);
+  }
+
+  root.userData = { bodyRoot, headPivot, leftArmPivot, clubArmPivot, clubMesh, droppedClub };
   return root;
 }

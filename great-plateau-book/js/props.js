@@ -356,25 +356,47 @@ export function makeResurrectionShrine(paper, { seed = 21 } = {}) {
   });
   g.add(frontCard);
 
-  // 4 sequential glowing Sheikah stone groove bars flanking the cave arch (light up one by one on click!)
+  // 4 sequential glowing Sheikah stone groove bars + luminous arch beacon (flashes clearly on Page 1!)
   const runeMeshes = [];
   const runeCoords = [
     [-1.72, 0.72, 0.18], [-1.52, 1.98, 0.42], [1.52, 1.98, -0.42], [1.72, 0.72, -0.18],
   ];
   runeCoords.forEach(([rx, ry, rz]) => {
     const mat = paperMaterial({
-      color: '#4f6270',
+      color: '#6ce4ff',
       emissive: '#38d2ff',
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.9,
     });
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.06), mat);
-    bar.position.set(rx, ry, 0.07);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.82, 0.08), mat);
+    bar.position.set(rx, ry, 0.09);
     bar.rotation.z = rz;
     g.add(bar);
     runeMeshes.push(bar);
   });
 
-  g.userData = { runeMeshes, innerCard };
+  // Glowing Sheikah Eye keystone crest right above the cave arch for unmistakable flashing pulse!
+  const keystoneMat = paperMaterial({
+    color: '#7eeeff',
+    emissive: '#3cd8ff',
+    emissiveIntensity: 1.2,
+  });
+  const keystone = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), keystoneMat);
+  keystone.scale.set(1.35, 0.85, 0.35);
+  keystone.position.set(0, 3.12, 0.10);
+  g.add(keystone);
+  runeMeshes.push(keystone);
+
+  // Soft cyan doorway pulse light ring inside arch
+  const caveGlowMat = paperMaterial({
+    color: '#46d8ff',
+    emissive: '#2ec8ff',
+    emissiveIntensity: 0.85,
+  });
+  const caveGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.75), caveGlowMat);
+  caveGlow.position.set(0, 1.45, -0.42);
+  g.add(caveGlow);
+
+  g.userData = { runeMeshes, innerCard, caveGlow };
   return g;
 }
 
@@ -939,37 +961,102 @@ export function makeCampfireProp(paper, { scale = 1.0, seed = 250 } = {}) {
   return g;
 }
 
-/** Flat warm hearthstone with a gently wobbling Baked Apple (Page 2). */
+/** Flat warm hearthstone with steaming fresh apple -> POOF -> dark roasted baked apple (Page 2). */
 export function makeBakedAppleProp(paper, { seed = 260 } = {}) {
   const g = new THREE.Group();
 
   // Flat hearth stone slab
   const stone = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.88, 1.02, 0.34, 8),
+    new THREE.CylinderGeometry(0.92, 1.08, 0.34, 8),
     paperMaterial({ color: '#8f8778', normalMap: paper.normalMap, normalScale: 0.4 })
   );
   stone.position.y = 0.17;
   stone.castShadow = stone.receiveShadow = true;
   g.add(stone);
 
-  // Baked Apple (layered red-amber paper apple + tiny stem leaf)
   const applePivot = new THREE.Group();
   applePivot.position.set(0, 0.34, 0);
   const applePts = [
-    [-0.18, 0], [0.18, 0], [0.34, 0.16], [0.36, 0.42], [0.20, 0.58], [0.04, 0.54],
-    [0.08, 0.72], [0.0, 0.74], [-0.04, 0.54], [-0.20, 0.58], [-0.36, 0.42], [-0.34, 0.16],
+    [-0.18, 0], [0.18, 0], [0.36, 0.16], [0.38, 0.44], [0.21, 0.60], [0.04, 0.56],
+    [0.08, 0.74], [0.0, 0.76], [-0.04, 0.56], [-0.21, 0.60], [-0.38, 0.44], [-0.36, 0.16],
   ];
-  const appleCard = crossCard(applePts, {
+
+  // 1) Fresh bright red apple (initial state roasting beside fire)
+  const freshCard = crossCard(applePts, {
     paper, seed: seed + 2, pxPerUnit: 90, thickness: 0.055, edgeWidth: 0.03,
     paint: (P) => {
-      P.gradient('#d45334', '#9e331e', 0.35);
-      P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(-0.08, 0.34, 0.12, 0.16, -0.2, 0, Math.PI * 2); ctx.fill(); }, '#f2b868', { lip: 0.8, depth: 0.45 });
+      P.gradient('#e64533', '#b82419', 0.35);
+      P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(-0.10, 0.38, 0.11, 0.15, -0.25, 0, Math.PI * 2); ctx.fill(); }, '#ff9e78', { lip: 0.7, depth: 0.4 });
+      // Fresh green leaf beside stem
+      P.layer((ctx) => { fillLeaf(ctx, 0.11, 0.63, 0.24, 0.45, 0.42); }, '#6ea352', { lip: 0.8, depth: 0.45 });
     },
   });
-  applePivot.add(appleCard);
+  applePivot.add(freshCard);
+
+  // 2) Darker caramelized baked apple (shown right after the "POOF!" pop!)
+  const bakedCard = crossCard(applePts, {
+    paper, seed: seed + 3, pxPerUnit: 90, thickness: 0.055, edgeWidth: 0.03,
+    paint: (P) => {
+      P.gradient('#8c2c18', '#52150b', 0.38);
+      // Warm caramelized roast patch & crisp roast streaks
+      P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(-0.06, 0.34, 0.14, 0.17, -0.2, 0, Math.PI * 2); ctx.fill(); }, '#cc7a38', { lip: 0.8, depth: 0.5 });
+      P.draw((ctx) => {
+        ctx.strokeStyle = 'rgba(42, 12, 6, 0.6)'; ctx.lineWidth = P.px * 2.0;
+        ctx.beginPath(); ctx.arc(0.06, 0.26, 0.14, 0.4, 2.2); ctx.stroke();
+      });
+    },
+  });
+  bakedCard.visible = false;
+  applePivot.add(bakedCard);
   g.add(applePivot);
 
-  g.userData = { applePivot, appleCard };
+  // Generous invisible hitbox covering both the apple and rising steam for effortless tapping
+  const hitProxy = new THREE.Mesh(
+    new THREE.SphereGeometry(0.95, 8, 8),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitProxy.position.set(0, 0.9, 0);
+  g.add(hitProxy);
+
+  // Continuous rising white paper steam puffs above the roasting apple!
+  const steamPuffs = [];
+  const steamMat = paperMaterial({ color: '#faf6ec', emissive: '#e8e2d4', emissiveIntensity: 0.22 });
+  const steamGeo = new THREE.OctahedronGeometry(0.14, 1);
+  for (let i = 0; i < 5; i++) {
+    const m = new THREE.Mesh(steamGeo, steamMat);
+    m.position.set((i % 2 ? 0.14 : -0.14), 0.75 + i * 0.26, (i % 3 - 1) * 0.08);
+    g.add(m);
+    steamPuffs.push({ mesh: m, phase: i * 0.22 });
+  }
+
+  // "POOF!" burst puff ring when apple pops into a baked apple!
+  const poofPuffs = [];
+  const poofMat = paperMaterial({ color: '#fff3d6', emissive: '#ffbe66', emissiveIntensity: 0.65 });
+  const poofGeo = new THREE.OctahedronGeometry(0.20, 1);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const m = new THREE.Mesh(poofGeo, poofMat);
+    m.visible = false;
+    g.add(m);
+    poofPuffs.push({ mesh: m, life: 0, vx: Math.cos(a) * 1.85, vy: 0.75 + (i % 2) * 0.65, vz: Math.sin(a) * 1.85 });
+  }
+
+  function setMode(mode) {
+    freshCard.visible = mode === 'fresh';
+    bakedCard.visible = mode === 'baked';
+    applePivot.visible = mode !== 'eaten';
+  }
+
+  function triggerPoof() {
+    poofPuffs.forEach((p) => {
+      p.life = 1.0;
+      p.mesh.visible = true;
+      p.mesh.position.set(0, 0.65, 0);
+      p.mesh.scale.setScalar(1.0);
+    });
+  }
+
+  g.userData = { applePivot, appleCard: freshCard, freshCard, bakedCard, steamPuffs, poofPuffs, setMode, triggerPoof };
   return g;
 }
 
@@ -1076,4 +1163,247 @@ export function makeTrialShrine(paper, { seed = 460 } = {}) {
 
   g.userData = { beaconMat, flapPivot, setCleared };
   return g;
+}
+
+// ---------------------------------------------------------------------------
+// 9. New Living World & Terrain Props (Pond Fish, Critters, Bush, Big Hills, Snow Mountain)
+// ---------------------------------------------------------------------------
+
+/** Miniature layered papercraft pond fish with wagging tail fin (Page 2 pond). */
+export function makePondFish(paper, { color = '#e58644', accent = '#f7e6c4', seed = 280 } = {}) {
+  const g = new THREE.Group();
+  const bodyPts = [
+    [-0.36, 0.08], [-0.12, 0.28], [0.24, 0.26], [0.46, 0.10],
+    [0.24, -0.04], [-0.12, -0.04],
+  ];
+  const body = makeCard(bodyPts, {
+    paper, seed, pxPerUnit: 96, thickness: 0.045, edgeWidth: 0.025, back: 'mirror',
+    paint: (P) => {
+      P.gradient(color, shade(color, -0.22), 0.35);
+      P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(0.06, 0.12, 0.16, 0.08, 0, 0, Math.PI * 2); ctx.fill(); }, accent, { lip: 0.65, depth: 0.4 });
+      P.draw((ctx) => {
+        ctx.fillStyle = '#1f2326';
+        ctx.beginPath(); ctx.arc(0.28, 0.14, 0.032, 0, Math.PI * 2); ctx.fill();
+      });
+    },
+  });
+  body.rotation.x = -Math.PI * 0.32; // Slightly tilted so fish silhouette reads cleanly from above!
+  g.add(body);
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(-0.34, 0.08, 0);
+  const tail = makeCard([[0, 0], [-0.28, 0.18], [-0.22, 0], [-0.28, -0.18]], {
+    paper, seed: seed + 1, pxPerUnit: 96, thickness: 0.04, edgeWidth: 0.02, back: 'mirror',
+    paint: (P) => { P.gradient(accent, color, 0.4); },
+  });
+  tail.rotation.x = -Math.PI * 0.32;
+  tailPivot.add(tail);
+  g.add(tailPivot);
+
+  g.userData = { tailPivot };
+  return g;
+}
+
+/** Spectator woodland critters watching the ambush on Page 3 ('squirrel' | 'fox' | 'bird'). */
+export function makeWoodlandCritter(paper, { kind = 'squirrel', seed = 370 } = {}) {
+  const g = new THREE.Group();
+  if (kind === 'fox') {
+    const pts = [
+      [-0.58, 0], [0.52, 0], [0.64, 0.38], [0.58, 0.78], [0.42, 1.06], [0.28, 0.86],
+      [0.14, 1.04], [0.06, 0.74], [-0.18, 0.62], [-0.52, 0.92], [-0.82, 0.78], [-0.74, 0.34],
+    ];
+    const card = makeCard(pts, {
+      paper, seed, pxPerUnit: 72, thickness: 0.06, edgeWidth: 0.03, back: 'mirror',
+      paint: (P) => {
+        P.gradient('#d86c36', '#a8471f', 0.35);
+        // Cream chest & bushy white tail tip
+        P.layer((ctx) => {
+          ctx.beginPath(); ctx.ellipse(0.32, 0.34, 0.18, 0.28, 0.1, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(-0.66, 0.76, 0.16, 0.14, -0.3, 0, Math.PI * 2); ctx.fill();
+        }, '#f6ecd8', { lip: 0.8, depth: 0.5 });
+        P.draw((ctx) => {
+          ctx.fillStyle = '#251914';
+          ctx.beginPath(); ctx.arc(0.46, 0.72, 0.04, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(0.60, 0.60, 0.04, 0, Math.PI * 2); ctx.fill();
+        });
+      },
+    });
+    g.add(card);
+  } else if (kind === 'bird') {
+    const pts = [
+      [-0.36, 0], [0.28, 0], [0.44, 0.24], [0.56, 0.42], [0.40, 0.50], [0.28, 0.66],
+      [0.06, 0.64], [-0.14, 0.44], [-0.48, 0.32], [-0.42, 0.16],
+    ];
+    const card = makeCard(pts, {
+      paper, seed, pxPerUnit: 84, thickness: 0.05, edgeWidth: 0.025, back: 'mirror',
+      paint: (P) => {
+        P.gradient('#5b94b8', '#3c6e8e', 0.35);
+        P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(0.16, 0.26, 0.20, 0.16, 0.1, 0, Math.PI * 2); ctx.fill(); }, '#efe4cc', { lip: 0.75, depth: 0.45 });
+        P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(-0.04, 0.32, 0.20, 0.11, -0.25, 0, Math.PI * 2); ctx.fill(); }, '#7ab4d4', { lip: 0.85, depth: 0.5 });
+        P.draw((ctx) => {
+          ctx.fillStyle = '#e8a842';
+          ctx.beginPath(); ctx.moveTo(0.40, 0.44); ctx.lineTo(0.56, 0.42); ctx.lineTo(0.40, 0.36); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#1f1c18';
+          ctx.beginPath(); ctx.arc(0.28, 0.48, 0.036, 0, Math.PI * 2); ctx.fill();
+        });
+      },
+    });
+    g.add(card);
+  } else {
+    // Squirrel with fluffy curled tail
+    const pts = [
+      [-0.44, 0], [0.38, 0], [0.46, 0.26], [0.42, 0.62], [0.28, 0.86], [0.12, 0.72],
+      [-0.02, 0.52], [-0.22, 0.88], [-0.52, 0.96], [-0.66, 0.64], [-0.54, 0.24],
+    ];
+    const card = makeCard(pts, {
+      paper, seed, pxPerUnit: 80, thickness: 0.055, edgeWidth: 0.028, back: 'mirror',
+      paint: (P) => {
+        P.gradient('#a8683a', '#7c4824', 0.35);
+        P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(0.24, 0.28, 0.14, 0.22, 0, 0, Math.PI * 2); ctx.fill(); }, '#ebd8b8', { lip: 0.75, depth: 0.45 });
+        P.layer((ctx) => { ctx.beginPath(); ctx.ellipse(-0.42, 0.68, 0.18, 0.26, -0.2, 0, Math.PI * 2); ctx.fill(); }, '#c27e4c', { lip: 0.85, depth: 0.55 });
+        P.draw((ctx) => {
+          ctx.fillStyle = '#241812';
+          ctx.beginPath(); ctx.arc(0.32, 0.62, 0.038, 0, Math.PI * 2); ctx.fill();
+        });
+      },
+    });
+    g.add(card);
+  }
+  return g;
+}
+
+/** Lush foreground bush card for Page 3 (Link walks out from behind it!). */
+export function makeBushCluster(paper, { w = 4.6, h = 2.5, tone = '#4b784c', seed = 385 } = {}) {
+  const r = rng(seed);
+  const pts = shape.mound(r, { w, h, lobes: 6, depth: 0.26, n: 80 });
+  return fanCard(pts, {
+    paper, seed, pxPerUnit: 52, thickness: 0.075, edgeWidth: 0.036,
+    rear: { scale: 1.1, shift: 0.12, dz: -0.38, tone: 0.82 },
+    paint: (P) => {
+      P.gradient(shade(tone, 0.12), shade(tone, -0.18), 0.35);
+      for (let i = 0; i < 5; i++) {
+        const cx = -w * 0.34 + i * (w * 0.17);
+        const cy = h * (0.36 + (i % 2) * 0.22);
+        P.layer((ctx) => { ctx.beginPath(); ctx.arc(cx, cy, h * 0.32, 0, Math.PI * 2); ctx.fill(); },
+          i % 2 === 0 ? shade(tone, 0.14) : mix(tone, '#b8c474', 0.18),
+          { lip: 0.65, rim: 0.35, depth: 0.6 });
+      }
+      // A few tiny golden wildflowers for cozy storybook detail
+      P.draw((ctx) => {
+        ctx.fillStyle = '#f2dc86';
+        for (const [fx, fy] of [[-w * 0.22, h * 0.45], [w * 0.12, h * 0.62], [w * 0.26, h * 0.34]]) {
+          ctx.beginPath(); ctx.arc(fx, fy, 0.11, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    },
+  });
+}
+
+/** Layered nested-sail papercraft hill / mountain range (Page 2 big right mountain & Page 3 roadside hill). */
+export function makeHillMound(paper, { w = 9.0, h = 5.2, colors = ['#789668', '#5c7a52', '#9db37e'], seed = 290 } = {}) {
+  const g = new THREE.Group();
+  const r = rng(seed);
+  const layers = [
+    { sw: 1.0, sh: 1.0, dz: -0.65, col: colors[1], hi: colors[0], skew: -0.08 },
+    { sw: 0.86, sh: 0.78, dz: 0.0, col: colors[0], hi: colors[2], skew: 0.10 },
+    { sw: 0.68, sh: 0.50, dz: 0.62, col: colors[2], hi: shade(colors[2], 0.12), skew: -0.12 },
+  ];
+  layers.forEach((L, i) => {
+    const lw = w * L.sw;
+    const lh = h * L.sh;
+    const pk = L.skew * lw;
+    const pts = roughen([
+      [-lw * 0.5, 0], [lw * 0.5, 0], [lw * 0.42, lh * 0.45], [pk + lw * 0.18, lh * 0.84],
+      [pk, lh], [pk - lw * 0.22, lh * 0.80], [-lw * 0.42, lh * 0.42],
+    ], r, { amp: 0.04, step: 0.4 });
+    const c = makeCard(pts, {
+      paper, seed: seed + i * 5, pxPerUnit: 46, thickness: 0.085, edgeWidth: 0.045, back: 'kraft',
+      paint: (P) => {
+        P.gradient(L.hi, L.col, 0.35);
+        P.layer((ctx) => {
+          ctx.beginPath();
+          ctx.moveTo(pk, lh + 0.06); ctx.lineTo(lw * 0.54, -0.05); ctx.lineTo(pk + lw * 0.04, -0.05);
+          ctx.lineTo(pk - lw * 0.06, lh * 0.55); ctx.closePath(); ctx.fill();
+        }, shade(L.col, -0.14), { lip: 0.55, depth: 0.75 });
+      },
+    });
+    c.position.z = L.dz;
+    g.add(c);
+  });
+  return g;
+}
+
+/** Layered papercraft Snow Mountain Platform supporting the Page 4 Final Trial Shrine + winding snow path! */
+export function makeSnowMountainBase(paper, { w = 8.8, d = 6.2, h = 2.75, seed = 470 } = {}) {
+  const facePts = [
+    [-w * 0.52, 0], [w * 0.52, 0], [w * 0.46, h * 0.56], [w * 0.38, h],
+    [-w * 0.34, h], [-w * 0.46, h * 0.52],
+  ];
+  const deckPts = [
+    [-w * 0.38, 0], [w * 0.42, 0], [w * 0.44, d * 0.52], [w * 0.34, d],
+    [-w * 0.32, d * 0.96], [-w * 0.44, d * 0.48],
+  ];
+
+  const mtn = platform({
+    w, d, h, paper, seed, thickness: 0.09, edgeWidth: 0.055,
+    facePts, deckPts,
+    paints: {
+      face: (P) => {
+        P.gradient('#c4d8e4', '#8eaac0', 0.35);
+        // Faceted snow cliffs & icy shadow ribs
+        P.layer((ctx) => {
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.52, 0); ctx.lineTo(-w * 0.16, h * 0.78); ctx.lineTo(w * 0.12, h * 0.45);
+          ctx.lineTo(w * 0.48, 0); ctx.closePath(); ctx.fill();
+        }, '#9db9cc', { lip: 0.65, depth: 0.75 });
+        // Crisp snow overhanging drift along summit rim
+        P.layer((ctx) => {
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.38, h + 0.05); ctx.lineTo(w * 0.40, h + 0.05);
+          ctx.lineTo(w * 0.38, h - 0.45); ctx.quadraticCurveTo(0, h - 0.72, -w * 0.38, h - 0.38);
+          ctx.closePath(); ctx.fill();
+        }, '#f4f9fb', { lip: 0.95, rim: 0.6, depth: 0.85 });
+        // Winding snowy path etched up the front-left shoulder!
+        P.layer((ctx) => {
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.48, 0.08);
+          ctx.quadraticCurveTo(-w * 0.22, h * 0.46, -w * 0.06, h + 0.04);
+          ctx.lineTo(w * 0.08, h + 0.04);
+          ctx.quadraticCurveTo(-w * 0.08, h * 0.42, -w * 0.34, 0.08);
+          ctx.closePath(); ctx.fill();
+        }, '#e2eef4', { lip: 0.6, depth: 0.5 });
+      },
+      deck: (P) => {
+        P.gradient('#eef5f8', '#d4e3ec', 0.35);
+        // Snowy foot trail leading straight across summit terrace to shrine door
+        P.layer((ctx) => {
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.16, d * 0.04);
+          ctx.quadraticCurveTo(-w * 0.04, d * 0.34, 0.0, d * 0.68);
+          ctx.lineTo(w * 0.16, d * 0.68);
+          ctx.quadraticCurveTo(w * 0.10, d * 0.32, w * 0.02, d * 0.04);
+          ctx.closePath(); ctx.fill();
+        }, '#c7dae6', { lip: 0.4, shadow: 0.4, depth: 0.45 });
+      },
+      support: (P) => { P.fill('#8aa5b8'); },
+    },
+  });
+
+  // Layered snowy shoulder crag flanking the front face for rich papercraft mountain volume!
+  const shoulder = makeCard([
+    [-w * 0.56, 0], [-w * 0.10, 0], [-w * 0.22, h * 0.66], [-w * 0.44, h * 0.54],
+  ], {
+    paper, seed: seed + 12, pxPerUnit: 52, thickness: 0.085, edgeWidth: 0.05, back: 'kraft',
+    paint: (P) => {
+      P.gradient('#d9e8f0', '#a7c1d2', 0.35);
+      P.layer((ctx) => {
+        ctx.beginPath(); ctx.moveTo(-w * 0.44, h * 0.54); ctx.lineTo(-w * 0.22, h * 0.66);
+        ctx.lineTo(-w * 0.18, h * 0.44); ctx.lineTo(-w * 0.46, h * 0.36); ctx.closePath(); ctx.fill();
+      }, '#f6fafc', { lip: 0.9, depth: 0.7 });
+    },
+  });
+  shoulder.position.set(0, 0, 0.36);
+  mtn.add(shoulder);
+
+  return mtn;
 }
