@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101b1b">
+  <title>初始台地 · The Great Plateau</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+  <svg class="symbol-sheet" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z M17 9l5 6m0-6-5 6"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.2 10a8 8 0 1 1 .4 6M4 4v6h6"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-2-5-3-9-2v15c4-1 7 0 9 2 2-2 5-3 9-2V4c-4-1-7 0-9 2zm0 0v15"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></symbol>
+  </svg>
+  <canvas id="night" aria-hidden="true"></canvas>
+  <div class="reader">
+    <header class="masthead">
+      <div class="book-brand">
+        <svg class="crest" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+          <path d="M28 2 53 28 28 54 3 28Z M28 7 48 28 28 49 8 28Z" stroke="currentColor" stroke-width=".85"/>
+          <path d="m28 12 10 17H18l10-17Zm-10 17 10 17H8.5L18 29Zm20 0 9.5 17H28l10-17Z" transform="translate(6 6) scale(.78)" fill="currentColor"/>
+        </svg>
+        <div class="brand-titles"><h1 id="brand">初始台地</h1><span id="brand-sub" lang="en">THE GREAT PLATEAU</span></div>
+      </div>
+      <div class="toolbar">
+        <button id="chapters" class="toolbar-text" type="button" aria-haspopup="dialog"><svg><use href="#i-book"/></svg><span>章节目录</span></button>
+        <i class="toolbar-rule"></i>
+        <button id="reset" class="icon-button" type="button" aria-label="复位视角" title="复位视角"><svg><use href="#i-reset"/></svg></button>
+        <button id="sound" class="icon-button" type="button" aria-label="关闭纸声" title="关闭纸声" aria-pressed="true"><svg><use href="#i-sound"/></svg></button>
+        <button id="language" class="lang-button" type="button" lang="en">EN</button>
+      </div>
+    </header>
+    <main class="stage-wrap">
+      <div id="stage" role="region" aria-label="三维互动立体书"></div>
+      <div id="loading" role="status">正在展开书页…</div>
+    </main>
+    <footer class="reading-panel">
+      <div class="reading-text">
+        <div class="title-line"><span id="chapter-no" class="chapter-no"></span><h2 id="scene-title"></h2></div>
+        <p id="caption" aria-live="polite"></p>
+        <div class="actions" id="actions" aria-label="纸景机关"></div>
+      </div>
+      <section class="navigation" aria-label="翻页">
+        <div class="nav-top">
+          <button id="tour" class="tour" type="button" aria-pressed="false"><svg><use href="#i-play"/></svg><span>开始播放</span></button>
+          <div class="page-nav">
+            <button type="button" class="nav-arrow" id="previous" aria-label="上一页"><svg><use href="#i-prev"/></svg></button>
+            <output id="page-label" for="progress">01 / 05</output>
+            <button type="button" class="nav-arrow" id="next" aria-label="下一页"><svg><use href="#i-next"/></svg></button>
+          </div>
+        </div>
+        <div class="track"><input id="progress" aria-label="全书进度" type="range" min="0" max="4" step="0.005" value="0"></div>
+        <div id="ticks" class="ticks"></div>
+      </section>
+    </footer>
+  </div>
+  <dialog id="atlas" aria-labelledby="atlas-title">
+    <div class="atlas-head"><h2 id="atlas-title">章节目录</h2><button type="button" id="close-atlas" aria-label="关闭">×</button></div>
+    <div id="atlas-pages"></div>
+  </dialog>
+  <script type="module" src="./reader.js"></script>
+</body></html>
